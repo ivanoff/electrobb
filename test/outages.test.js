@@ -29,8 +29,9 @@ test('planned push excludes forbidden causes and checks account', () => {
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '123456789', source: 'push' }).events[0].kind, 'planned');
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '987654321', source: 'push' }).events.length, 0);
 });
-test('hourly schedules are planned outages with or without abbreviation', () => {
-  for (const reason of ['Графік погодинних відключень (ГПВ)', 'Графік погодинних відключень', '  ГРАФІК  ПОГОДИННИХ ВІДКЛЮЧЕНЬ (ГПВ). ']) {
+test('hourly schedules and equipment damage produce planned outage notifications', () => {
+  for (const reason of ['Графік погодинних відключень (ГПВ)', 'Графік погодинних відключень', '  ГРАФІК  ПОГОДИННИХ ВІДКЛЮЧЕНЬ (ГПВ). ',
+    'Пошкодження обладнання електричних мереж', '  ПОШКОДЖЕННЯ  ОБЛАДНАННЯ ЕЛЕКТРИЧНИХ МЕРЕЖ. ']) {
     assert.equal(classify(reason), 'planned');
     const parsed = parseOutages(block(reason, '10:00','12:00'));
     assert.equal(parsed.unknown.length, 0);
