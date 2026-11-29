@@ -3,7 +3,9 @@ import { DateTime, IANAZone } from 'luxon';
 import { quietTime, silentTime } from './outages.js';
 
 const HOUR = 3600000;
-const signed = n => `${n > 0 ? '+' : ''}${Math.round(n)}°C`;
+const signed = n => `${Math.round(n) > 0 ? '+' : ''}${Math.round(n)}`;
+const range = values => `${signed(Math.min(...values))}..${signed(Math.max(...values))}°C`;
+const icon = codes => codes.some(c => c >= 95) ? '⛈' : codes.some(c => c >= 71 && c <= 77 || c >= 85 && c <= 86) ? '🌨' : codes.some(c => c >= 51 && c <= 67 || c >= 80 && c <= 82) ? '🌧' : codes.some(c => c >= 45 && c <= 48) ? '🌫' : codes.includes(3) ? '☁️' : codes.includes(2) ? '⛅' : codes.includes(1) ? '🌤' : '☀️';
 const dirs = ['Пн', 'Пн-Сх', 'Сх', 'Пд-Сх', 'Пд', 'Пд-Зх', 'Зх', 'Пн-Зх'];
 const direction = n => dirs[Math.round(((n % 360) + 360) % 360 / 45) % 8];
 const condition = c => c === 0 ? 'ясно' : c <= 3 ? 'хмарно з проясненнями' : c <= 48 ? 'туман' : c <= 57 ? 'мряка' : c <= 67 ? 'дощ' : c <= 77 ? 'сніг' : c <= 82 ? 'зливи' : c <= 86 ? 'снігопад' : c >= 95 && c <= 99 ? 'гроза' : null;
@@ -37,20 +39,16 @@ export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
   const di = idx(day), ti = idx(tomorrow);
   if (di < 0 || ti < 0 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.sunrise[di]) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.sunset[di])) throw new Error('Missing forecast day');
   const hours = h.time.map((t,i) => ({ t, i })).filter(x => x.t.startsWith(day.toISODate()));
-  const night = h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, today.plus({ days: 1 }).toISODate() + 'T00:00', today.plus({ days: 1 }).toISODate() + 'T09:00'));
-  if (!hours.length || !night.length || !Number.isFinite(d.temperature_2m_max[di]) || !Number.isFinite(d.precipitation_probability_max[ti])) throw new Error('Missing forecast hours');
+  const daytime = date => h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, date.toISODate() + 'T09:00', date.toISODate() + 'T20:00'));
+  const dayHours = daytime(day), tomorrowHours = daytime(tomorrow);
+  const night = h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, day.toISODate() + 'T21:00', day.plus({ days: 1 }).toISODate() + 'T08:00'));
+  if (!hours.length || !dayHours.length || !night.length || (!evening && !tomorrowHours.length) || !Number.isFinite(d.precipitation_probability_max[ti])) throw new Error('Missing forecast hours');
+  const temperatures = entries => entries.map(x => h.temperature_2m[x.i]);
   const feel = hours.map(x => h.apparent_temperature[x.i]);
-  const codes = [...new Set(hours.map(x => condition(h.weather_code[x.i])).filter(Boolean))];
+  const weatherCodes = hours.map(x => h.weather_code[x.i]);
+  const codes = [...new Set(weatherCodes.map(condition).filter(Boolean))];
   const max = hours.reduce((a,b) => h.wind_speed_10m[b.i] > h.wind_speed_10m[a.i] ? b : a);
-  const gust = Math.max(...hours.map(x => h.wind_gusts_10m[x.i]));
   const pressure = Math.round(c.pressure_msl * 0.750061683); const pressureLabel = pressure < 745 ? 'низький' : pressure > 765 ? 'високий' : 'нормальний';
-  const lines = [`🌤 Погода ${evening ? 'на завтра' : 'на сьогодні'} (${day.toFormat('dd.MM')})`,
-    `Температура вдень: до ${signed(d.temperature_2m_max[di])}; вночі: ${signed(Math.min(...night.map(x => h.temperature_2m[x.i])))}.`,
-    `Відчувається протягом дня: ${signed(Math.min(...feel))}…${signed(Math.max(...feel))}.`,
-    `Погода: ${codes.length ? codes.join(', ') : 'немає даних'}.`,
-    `Вітер: до ${Math.round(h.wind_speed_10m[max.i])} км/год о ${max.t.slice(11,16)}, напрямок ${direction(h.wind_direction_10m[max.i])}; пориви до ${Math.round(gust)} км/год.`,
-    `Тиск зараз: ${Math.round(pressure)} мм рт. ст. (${pressureLabel}); вологість: ${Math.round(c.relative_humidity_2m)}%.`,
-    `Схід: ${String(d.sunrise[di]).slice(11,16)}, захід: ${String(d.sunset[di]).slice(11,16)}.`];
   const start = evening ? today.plus({ days: 1 }).toISODate() + 'T00:00' : local(now).toFormat("yyyy-MM-dd'T'HH:mm");
   const end = evening ? day.plus({ days: 1 }).toISODate() + 'T00:00' : today.plus({ days: 1 }).toISODate() + 'T00:00';
   const periods = [];
@@ -65,8 +63,16 @@ export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
     else periods.push({ begin, end: finish, types });
   }
   const wall = n => new Date(n).toISOString().slice(11,16);
-  lines.push(periods.length ? `Опади (орієнтовно): ${periods.map(p => `${p.types} ${wall(p.begin)}–${wall(p.end)}`).join('; ')}.` : 'Опади за прогнозом не очікуються.');
-  if (!evening) lines.push(`Завтра: до ${signed(d.temperature_2m_max[ti])}, максимальна погодинна ймовірність опадів ${Math.round(d.precipitation_probability_max[ti])}%.`);
+  const precipitation = periods.length ? `Опади (орієнтовно): ${periods.map(p => `${p.types} ${wall(p.begin)}–${wall(p.end)}`).join('; ')}.` : 'Опади за прогнозом не очікуються.';
+  const description = codes.length ? codes.join(', ') : 'немає даних';
+  const lines = [`${icon(weatherCodes)} Погода ${evening ? 'на завтра' : 'на сьогодні'} (${day.toFormat('dd.MM')})`, '',
+    `${description[0].toUpperCase()}${description.slice(1)}. ${precipitation}`, '',
+    `🌡 Температура вдень: ${range(temperatures(dayHours))}; вночі: ${range(temperatures(night))}.`, '',
+    `Відчувається протягом дня: ${range(feel)}.`,
+    `Вітер: максимум до ${Math.round(h.wind_speed_10m[max.i])} км/год о ${max.t.slice(11,16)}, напрямок ${direction(h.wind_direction_10m[max.i])}.`,
+    `Тиск зараз: ${pressure} мм рт. ст. (${pressureLabel}); вологість: ${Math.round(c.relative_humidity_2m)}%.`,
+    `Схід: ${String(d.sunrise[di]).slice(11,16)}, захід: ${String(d.sunset[di]).slice(11,16)}.`];
+  if (!evening) lines.push('', `Завтра: ${range(temperatures(tomorrowHours))}, максимальна погодинна ймовірність опадів ${Math.round(d.precipitation_probability_max[ti])}%.`);
   return lines.join('\n');
 }
 const tBetween = (v, start, end) => v >= start && v < end;

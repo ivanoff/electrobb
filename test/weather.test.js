@@ -17,6 +17,25 @@ test('weather reports preceding-hour rain, wind and pressure', () => {
   assert.match(text, /дощ 10:00–12:00/); assert.match(text, /25 км\/год о 15:00, напрямок Сх/);
   assert.match(text, /760 мм рт\. ст\. \(нормальний\)/); assert.match(text, /ймовірність опадів 30%/);
 });
+test('weather uses daytime and following night ranges for each forecast', () => {
+  const data = forecast();
+  const set = (time, value) => { data.hourly.temperature_2m[data.hourly.time.indexOf(time)] = value; };
+  set('2026-11-29T08:00', -30); set('2026-11-29T09:00', -5); set('2026-11-29T19:00', -6);
+  set('2026-11-29T20:00', 30); set('2026-11-29T21:00', -7); set('2026-11-30T07:00', -5);
+  set('2026-11-30T09:00', -4); set('2026-11-30T19:00', -2);
+  set('2026-11-30T21:00', -9); set('2026-12-01T07:00', -8);
+  data.hourly.weather_code.fill(0); data.hourly.weather_code[12] = 3;
+  const morning = formatWeather(data, at('2026-11-29T09:00'), false);
+  assert.match(morning, /^☁️ Погода/);
+  assert.match(morning, /Ясно, хмарно з проясненнями\. Опади/);
+  assert.match(morning, /🌡 Температура вдень: -6\.\.\+2°C; вночі: -7\.\.\+2°C\.\n\nВідчувається/);
+  assert.match(morning, /\n\nЗавтра: -4\.\.\+2°C/);
+  assert.doesNotMatch(morning, /пориви|Погода: /);
+  const evening = formatWeather(data, at('2026-11-29T18:00'), true);
+  assert.match(evening, /^☀️ Погода на завтра/);
+  assert.match(evening, /вночі: -9\.\.\+2°C/);
+  assert.doesNotMatch(evening, /\nЗавтра:/);
+});
 test('weather retries after an hour, persists delivery and sends silently during quiet hours', async () => {
   const state = {}, logs = [], sent = []; let now = at('2026-11-29T09:00'), attempts = 0;
   const config = { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 };
