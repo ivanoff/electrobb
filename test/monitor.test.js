@@ -188,3 +188,19 @@ test('failed heartbeat query releases notification preparation and respects cool
   h.setTime('10:15'); await h.monitor.tick();
   assert.equal(attempts, 2);
 });
+
+test('unchanged deferred query and notification decisions are logged once, and changes are logged', async () => {
+  const h = harness('10:00');
+  h.state.lastQueryAttempt = at('09:55');
+  h.monitor.startupPending = true;
+  await h.monitor.tick();
+  await h.monitor.tick();
+  assert.equal(h.logs.filter(x => x.event === 'query_deferred').length, 1);
+  assert.equal(h.logs.filter(x => x.event === 'notification_decision').length, 1);
+  h.state.heartbeatQueryPending = true;
+  await h.monitor.tick();
+  assert.equal(h.logs.filter(x => x.event === 'query_deferred').length, 2);
+  h.state.snapshot.events = [{ kind: 'planned', start: at('11:00'), end: at('12:00'), observedAt: at('10:00') }];
+  await h.monitor.tick();
+  assert.equal(h.logs.filter(x => x.event === 'notification_decision').length, 2);
+});

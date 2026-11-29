@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { local, quietTime, silentTime } from './outages.js';
+import { DateTime, IANAZone } from 'luxon';
+import { quietTime, silentTime } from './outages.js';
 
 const HOUR = 3600000;
 const signed = n => `${n > 0 ? '+' : ''}${Math.round(n)}°C`;
@@ -10,20 +11,23 @@ const condition = c => c === 0 ? 'ясно' : c <= 3 ? 'хмарно з проя
 export function weatherConfig(env = process.env) {
   const latitude = env.WEATHER_LATITUDE ?? '51.064', longitude = env.WEATHER_LONGITUDE ?? '31.4815';
   if (!latitude.trim() || !longitude.trim() || !Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude)) || Math.abs(Number(latitude)) > 90 || Math.abs(Number(longitude)) > 180) throw new Error('Invalid weather coordinates');
+  const timezone = env.TIMEZONE || 'Europe/Kyiv';
+  if (!IANAZone.isValidZone(timezone)) throw new Error('TIMEZONE must be a valid IANA time zone');
   const times = (env.WEATHER_TIMES || '09:00,18:00').split(',').map(s => s.trim());
   if (!times.length || times.some(s => !/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) || new Set(times).size !== times.length) throw new Error('WEATHER_TIMES must contain unique HH:mm times');
-  return { latitude: Number(latitude), longitude: Number(longitude), times: times.sort() };
+  return { latitude: Number(latitude), longitude: Number(longitude), timezone, times: times.sort() };
 }
 
 export function weatherUrl(config) {
-  const p = new URLSearchParams({ latitude: config.latitude, longitude: config.longitude, timezone: 'Europe/Kyiv', forecast_days: '3', wind_speed_unit: 'kmh',
+  const p = new URLSearchParams({ latitude: config.latitude, longitude: config.longitude, timezone: config.timezone || 'Europe/Kyiv', forecast_days: '3', wind_speed_unit: 'kmh',
     current: 'temperature_2m,relative_humidity_2m,apparent_temperature,pressure_msl',
     hourly: 'temperature_2m,apparent_temperature,precipitation_probability,rain,showers,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code',
     daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset' });
   return `https://api.open-meteo.com/v1/forecast?${p}`;
 }
 
-export function formatWeather(data, now, evening) {
+export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
+  const local = ms => DateTime.fromMillis(ms, { zone: timezone });
   const today = local(now).startOf('day'), day = today.plus({ days: evening ? 1 : 0 }), tomorrow = today.plus({ days: 1 });
   const h = data.hourly, d = data.daily, c = data.current;
   if (!h || !d || !c || !Array.isArray(h.time) || !Array.isArray(d.time)) throw new Error('Invalid weather response');
@@ -67,12 +71,17 @@ export function formatWeather(data, now, evening) {
 }
 const tBetween = (v, start, end) => v >= start && v < end;
 
-export async function checkWeather({ state, config, now, save, log, send, fetchWeather = fetch }) {
-  const current = local(now()), date = current.toISODate();
+export async function checkWeather({ state, config, now, startedAt = 0, save, log, send, fetchWeather = fetch }) {
+  const current = DateTime.fromMillis(now(), { zone: config.weather.timezone || 'Europe/Kyiv' }), date = current.toISODate();
   const available = config.weather.times.filter(t => t <= current.toFormat('HH:mm'));
   if (!available.length) return;
   const time = available.at(-1), slot = `${date} ${time}`;
   const w = state.weather ||= {};
+  const scheduled = DateTime.fromISO(`${date}T${time}`, { zone: current.zone }).toMillis();
+  // Do not catch up a slot missed before startup. A future retry for an existing
+  // failed attempt remains eligible after restart, but an overdue retry does not.
+  const pendingRetry = w.slot === slot && !w.sent && w.retryAfter > startedAt;
+  if (scheduled < startedAt && !pendingRetry) return;
   if (w.slot !== slot) Object.assign(w, { slot, retryAfter: 0, sent: false, pending: null });
   if (w.sent || w.retryAfter > now()) return;
   w.retryAfter = now() + HOUR;
@@ -82,7 +91,7 @@ export async function checkWeather({ state, config, now, save, log, send, fetchW
       const response = await fetchWeather(weatherUrl(config.weather), { signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`Weather API HTTP ${response.status}`);
       const data = await response.json();
-      w.pending = { text: formatWeather(data, now(), Number(time.slice(0,2)) >= 12), randomId: randomBytes(8).readBigInt64LE().toString() };
+      w.pending = { text: formatWeather(data, now(), Number(time.slice(0,2)) >= 12, config.weather.timezone), randomId: randomBytes(8).readBigInt64LE().toString() };
       await save(state);
     }
     await send(w.pending.text, w.pending.randomId, { silent: quietTime(now(), config) || silentTime(now(), config) });

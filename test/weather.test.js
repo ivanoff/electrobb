@@ -36,3 +36,48 @@ test('weather respects silent hours outside quiet hours', async () => {
   await checkWeather({ state: {}, config: { weather: weatherConfig({}), quietStart: null, quietEnd: null, silentStart: 480, silentEnd: 660 }, now: () => at('2026-11-29T09:00'), save: async () => {}, log: () => {}, send: async (...a) => sent.push(a), fetchWeather: async () => ({ ok: true, json: async () => forecast() }) });
   assert.equal(sent[0][2].silent, true);
 });
+
+test('configured time zone controls weather schedule and API time zone across DST', async () => {
+  const weather = weatherConfig({ TIMEZONE: 'Europe/Warsaw', WEATHER_TIMES: '09:00' });
+  for (const date of ['2026-01-15', '2026-07-15']) {
+    const scheduled = DateTime.fromISO(`${date}T09:00`, { zone: 'Europe/Warsaw' }).toMillis();
+    let now = scheduled - 1000, requests = 0;
+    const state = {};
+    const args = { state, config: { weather }, now: () => now, save: async () => {}, log: () => {}, send: async () => {}, fetchWeather: async url => {
+      requests++;
+      assert.equal(new URL(url).searchParams.get('timezone'), 'Europe/Warsaw');
+      throw new Error('offline');
+    } };
+    await checkWeather(args); assert.equal(requests, 0);
+    now = scheduled; await checkWeather(args); assert.equal(requests, 1);
+    assert.equal(state.weather.slot, `${date} 09:00`);
+  }
+});
+
+test('weather formats forecast dates in configured time zone', () => {
+  const text = formatWeather(forecast(), DateTime.fromISO('2026-11-29T23:30Z').toMillis(), false, 'America/New_York');
+  assert.match(text, /на сьогодні \(29\.11\)/);
+  assert.throws(() => weatherConfig({ TIMEZONE: 'Not/A_Zone' }), /TIMEZONE/);
+});
+
+test('restart skips missed weather slots and waits for the next scheduled time', async () => {
+  let now = at('2026-11-29T18:16'), count = 0;
+  const startedAt = now, state = {};
+  const args = { state, config: { weather: weatherConfig({}) }, now: () => now, startedAt, save: async () => {}, log: () => {}, send: async () => { count++; }, fetchWeather: async () => ({ ok: true, json: async () => forecast() }) };
+  await checkWeather(args);
+  now = at('2026-11-29T23:59'); await checkWeather(args);
+  assert.equal(count, 0);
+  now = at('2026-11-30T09:00'); await checkWeather(args);
+  assert.equal(count, 1);
+});
+
+test('restart preserves a future hourly retry but skips an overdue retry', async () => {
+  const scheduled = at('2026-11-29T09:00');
+  for (const [startedAt, expected] of [[scheduled + 30 * 60000, 1], [scheduled + 61 * 60000, 0]]) {
+    let now = startedAt, count = 0;
+    const state = { weather: { slot: '2026-11-29 09:00', sent: false, retryAfter: scheduled + 3600000 } };
+    const args = { state, config: { weather: weatherConfig({}) }, now: () => now, startedAt, save: async () => {}, log: () => {}, send: async () => { count++; }, fetchWeather: async () => ({ ok: true, json: async () => forecast() }) };
+    await checkWeather(args); assert.equal(count, 0);
+    now = Math.max(now, scheduled + 3600000); await checkWeather(args); assert.equal(count, expected);
+  }
+});

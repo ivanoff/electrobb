@@ -7,8 +7,16 @@ export class Monitor {
   constructor({ state, save, log, transport, config, account, now = Date.now, powerOff = () => false }) {
     Object.assign(this, { state, save, log, transport, config, account, now, powerOff });
     this.startupPending = true;
+    this.weatherStartedAt = this.now();
+    this.lastDecisions = {};
   }
   async persist() { await this.save(this.state); }
+  logChange(event, data) {
+    const signature = JSON.stringify(data);
+    if (this.lastDecisions[event] === signature) return;
+    this.lastDecisions[event] = signature;
+    this.log(event, data);
+  }
   parse(message, source) {
     this.log('bot_message', { id: message.id, date: message.date, editDate: message.edit_date, source, text: message.message });
     const parsed = parseOutages(message.message || '', { account: this.account, source, messageId: message.id,
@@ -72,9 +80,10 @@ export class Monitor {
   }
   async runTick({ heartbeatOnly = false } = {}) {
     if ((this.state.blockedUntil || 0) > this.now()) {
-      this.log('tick_skipped', { reason: 'telegram_flood_wait', until: this.state.blockedUntil }); return;
+      this.logChange('tick_skipped', { reason: 'telegram_flood_wait', until: this.state.blockedUntil }); return;
     }
-    if (!heartbeatOnly && this.config.weather) await checkWeather({ state: this.state, config: this.config, now: this.now, save: this.save, log: this.log, send: this.transport.send });
+    delete this.lastDecisions.tick_skipped;
+    if (!heartbeatOnly && this.config.weather) await checkWeather({ state: this.state, config: this.config, now: this.now, startedAt: this.weatherStartedAt, save: this.save, log: this.log, send: this.transport.send });
     if ((this.state.blockedUntil || 0) > this.now()) return;
     if (!heartbeatOnly && (!this.state.lastHistoryPoll || this.now() - this.state.lastHistoryPoll >= historyInterval)) {
       this.state.lastHistoryPoll = this.now();
@@ -89,6 +98,7 @@ export class Monitor {
     }
     if ((this.state.blockedUntil || 0) > this.now()) return;
     const query = queryDecision(this.state, this.now(), this.config, this.startupPending, this.powerOff());
+    if (query.due || !query.reasons.length) delete this.lastDecisions.query_deferred;
     if (query.due) {
       this.state.lastQueryAttempt = this.now();
       this.state.heartbeatQueryPending = false;
@@ -112,7 +122,7 @@ export class Monitor {
         this.log('query_succeeded', { at, events: this.state.snapshot.events, reasons: query.reasons });
         await this.persist();
       } catch (error) { await this.failure(error, 'active_query'); }
-    } else if (query.reasons.length) this.log('query_deferred', { ...query, reason: 'minimum_15m_or_flood_wait' });
+    } else if (query.reasons.length) this.logChange('query_deferred', { ...query, reason: 'minimum_15m_or_flood_wait' });
     if ((this.state.blockedUntil || 0) > this.now()) return;
     if (heartbeatOnly) return;
     await this.deliver();
@@ -122,7 +132,7 @@ export class Monitor {
   async deliver() {
     const now = this.now();
     let plan = planNotifications(this.state, now, this.config);
-    this.log('notification_decision', { decisions: plan.decisions, intervals: plan.intervals, quietIntervals: plan.quietIntervals,
+    this.logChange('notification_decision', { decisions: plan.decisions, intervals: plan.intervals, quietIntervals: plan.quietIntervals,
       candidates: plan.notifications.map(n => ({ id: n.id, type: n.type, text: n.text })) });
     // A queue is only a retry record, never permission to send an obsolete notification.
     const valid = new Set(plan.notifications.map(n => n.id));

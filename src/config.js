@@ -17,7 +17,6 @@ export function configFromEnv(env = process.env) {
     silentEnd: parse(env.SILENT_HOURS_END || '11:00', 'SILENT_HOURS_END') };
   if (quietEnabled && config.quietStart === config.quietEnd) throw new Error('Quiet start and end must differ');
   if (config.silentStart === config.silentEnd) throw new Error('Silent start and end must differ');
-  if (env.TIMEZONE && env.TIMEZONE !== 'Europe/Kyiv') throw new Error('TIMEZONE must be Europe/Kyiv');
   if (!/^\d{9}$/.test(env.BOT_ACCOUNT || '')) throw new Error('BOT_ACCOUNT must contain 9 digits');
   config.weather = weatherConfig(env);
   return config;
