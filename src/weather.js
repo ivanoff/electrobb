@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { local, quietTime } from './outages.js';
+import { local, quietTime, silentTime } from './outages.js';
 
 const HOUR = 3600000;
 const signed = n => `${n > 0 ? '+' : ''}${Math.round(n)}°C`;
@@ -85,7 +85,7 @@ export async function checkWeather({ state, config, now, save, log, send, fetchW
       w.pending = { text: formatWeather(data, now(), Number(time.slice(0,2)) >= 12), randomId: randomBytes(8).readBigInt64LE().toString() };
       await save(state);
     }
-    await send(w.pending.text, w.pending.randomId, quietTime(now(), config));
+    await send(w.pending.text, w.pending.randomId, { silent: quietTime(now(), config) || silentTime(now(), config) });
     w.sent = true; w.pending = null;
     log('weather_sent', { slot });
     await save(state);

@@ -29,8 +29,9 @@ test('planned push excludes forbidden causes and checks account', () => {
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '123456789', source: 'push' }).events[0].kind, 'planned');
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '987654321', source: 'push' }).events.length, 0);
 });
-test('hourly schedules are planned outages with or without abbreviation', () => {
-  for (const reason of ['Графік погодинних відключень (ГПВ)', 'Графік погодинних відключень', '  ГРАФІК  ПОГОДИННИХ ВІДКЛЮЧЕНЬ (ГПВ). ']) {
+test('hourly schedules and equipment damage produce planned outage notifications', () => {
+  for (const reason of ['Графік погодинних відключень (ГПВ)', 'Графік погодинних відключень', '  ГРАФІК  ПОГОДИННИХ ВІДКЛЮЧЕНЬ (ГПВ). ',
+    'Пошкодження обладнання електричних мереж', '  ПОШКОДЖЕННЯ  ОБЛАДНАННЯ ЕЛЕКТРИЧНИХ МЕРЕЖ. ']) {
     assert.equal(classify(reason), 'planned');
     const parsed = parseOutages(block(reason, '10:00','12:00'));
     assert.equal(parsed.unknown.length, 0);
@@ -40,7 +41,7 @@ test('hourly schedules are planned outages with or without abbreviation', () => 
     ]);
     const result = plan(snapshot(parsed.events), '09:00');
     assert.equal(result.notifications.length, 1);
-    assert.match(result.notifications[0].text, /Планове відключення електроенергії.*10:00 до 12:00/);
+    assert.match(result.notifications[0].text, /Планове відключення.*10:00 до 12:00/);
   }
 });
 test('unknown types are reported but never used as an outage', () => {
@@ -95,14 +96,15 @@ test('days beyond tomorrow and ended intervals are not sent', () => {
 });
 test('regular and end checks share one decision; crash/restart retains rate limit', () => {
   const state=snapshot([event('10:00','14:00')]); state.lastQueryAttempt=at('11:45');
-  const result=queryDecision(state,at('13:45'),config); assert.equal(result.due,true); assert.deepEqual(result.reasons,['regular_2h','confirm_end_15m']);
+  const result=queryDecision(state,at('13:45'),config); assert.equal(result.due,true); assert.deepEqual(result.reasons,['regular_1h','confirm_end_15m']);
   state.lastQueryAttempt=at('13:45');
   assert.equal(queryDecision(JSON.parse(JSON.stringify(state)),at('13:59'),config).due,false);
 });
 test('no regular retry every minute after a failed query', () => {
   const state=snapshot([]); state.lastQueryAttempt=at('10:00');
   assert.equal(queryDecision(state,at('10:01'),config).due,false);
-  assert.equal(queryDecision(state,at('12:00'),config).due,true);
+  assert.equal(queryDecision(state,at('10:59'),config).due,false);
+  assert.equal(queryDecision(state,at('11:00'),config).due,true);
 });
 test('Kyiv date, quiet boundaries and DST offsets ignore host timezone', () => {
   assert.equal(dayKey(Date.parse('2026-10-22T22:30:00Z')),'2026-10-23');

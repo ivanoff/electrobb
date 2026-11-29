@@ -1,11 +1,23 @@
 import { createHash } from 'node:crypto';
 import { MINUTE, local, dayKey, quietTime, todayIntervals, describe, timeLabel, normalize, mergeIntervals, effectiveEvents, upcomingQuietIntervals } from './outages.js';
-export const regularInterval = 120 * MINUTE;
+export const regularInterval = 60 * MINUTE;
 export const minQueryInterval = 15 * MINUTE;
 export const historyInterval = 10 * MINUTE;
 export const startKey = (day, i) => `${day}:start:${i.start}`;
 export const endKey = (day, i) => `${day}:end:${i.end}`;
 const intervalKey = (day, i) => `${day}:${i.start}`;
+function describeSummary(intervals, now) {
+  const groups = new Map();
+  for (const interval of intervals) {
+    const text = describe(interval, now);
+    const [, header, range] = text.match(/^(.*?:) (.*)$/);
+    if (!groups.has(header)) groups.set(header, []);
+    groups.get(header).push(range);
+  }
+  return [...groups].map(([header, ranges]) => ranges.length === 1
+    ? `${header} ${ranges[0]}`
+    : `${header}\n${ranges.map(range => `- ${range}`).join('\n')}`).join('\n');
+}
 export function newState() {
   return { version: 2, snapshot: { events: [], at: 0 }, pushes: {}, unknown: {}, unknownSent: {}, sent: {}, announced: {}, seen: {}, outbox: {} };
 }
@@ -15,12 +27,17 @@ export function applyDelivery(state, patch, now) {
   for (const type of patch.unknown || []) state.unknownSent[type] = now;
   if (patch.morningDay) state.morningDay = patch.morningDay;
 }
-export function queryDecision(state, now, config) {
+export function queryDecision(state, now, config, startup = false, powerOff = false) {
   const intervals = todayIntervals(state, now);
   const confirm = !quietTime(now, config) && intervals.some(i => now >= i.end - 15 * MINUTE &&
     !state.sent[endKey(dayKey(now), i)] && (state.lastQuerySuccess || 0) < i.end - 15 * MINUTE);
   const regular = !state.lastQueryAttempt || now - state.lastQueryAttempt >= regularInterval;
-  const reasons = [regular && 'regular_2h', confirm && 'confirm_end_15m'].filter(Boolean);
+  const afterEnd = mergeIntervals(effectiveEvents(state)).some(i =>
+    now >= i.end + 5 * MINUTE && (state.lastQueryAttempt || 0) < i.end + 5 * MINUTE);
+  const unexpectedOutage = powerOff && state.snapshot.at > 0 &&
+    !effectiveEvents(state).some(i => i.start <= now && now < i.end);
+  const reasons = [state.heartbeatQueryPending && 'heartbeat_change', unexpectedOutage && 'unexpected_outage_15m', startup && 'startup', regular && 'regular_1h', confirm && 'confirm_end_15m',
+    afterEnd && 'after_end_5m'].filter(Boolean);
   const allowedAt = Math.max((state.lastQueryAttempt || 0) + minQueryInterval, state.blockedUntil || 0);
   return { due: reasons.length > 0 && now >= allowedAt, reasons, allowedAt };
 }
@@ -43,7 +60,7 @@ export function planNotifications(state, now, config) {
         const previous = working.announced[intervalKey(day, i)];
         return previous && previous.end !== i.end ? [`Час завершення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(i.end, now)}.`] : [];
       });
-      add('daily_summary', batch.map(i => describe(i, now)).join('\n') +
+      add('daily_summary', describeSummary(batch, now) +
         (changes.length ? '\n' + changes.join('\n') : ''), {
         morningDay: day, announced: batch.map(record), sent: batch.flatMap(startKeys),
       });
@@ -51,7 +68,7 @@ export function planNotifications(state, now, config) {
   }
   for (const interval of intervals) {
     const key = intervalKey(day, interval), previous = working.announced[key];
-    if (!previous || previous.end !== interval.end || previous.kinds.join() !== interval.kinds.join()) {
+    if (!previous || previous.end !== interval.end) {
       let text = describe(interval, now);
       if (previous && previous.end !== interval.end) text = `Час завершення відключення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(interval.end, now)}.\n${text}`;
       add(previous ? 'interval_changed' : 'new_interval', text, { announced: [record(interval)], sent: startKeys(interval) });
@@ -76,7 +93,7 @@ export function planNotifications(state, now, config) {
   const quietIntervals = upcomingQuietIntervals(state, now, config).filter(i => !todayStarts.has(i.start));
   for (const interval of quietIntervals) {
     const previous = working.announced[intervalKey(day, interval)];
-    if (!previous || previous.end !== interval.end || previous.kinds.join() !== interval.kinds.join()) {
+    if (!previous || previous.end !== interval.end) {
       const change = previous && previous.end !== interval.end
         ? `Час завершення відключення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(interval.end, now)}.\n` : '';
       add(previous ? 'quiet_interval_changed' : 'upcoming_quiet_outage',
@@ -91,7 +108,7 @@ export function planNotifications(state, now, config) {
     .filter(i => i.start >= tomorrowStart && i.start < tomorrowEnd);
   for (const interval of tomorrowIntervals) {
     const previous = working.announced[intervalKey(day, interval)];
-    if (!previous || previous.end !== interval.end || previous.kinds.join() !== interval.kinds.join()) {
+    if (!previous || previous.end !== interval.end) {
       const change = previous && previous.end !== interval.end
         ? `Час завершення відключення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(interval.end, now)}.\n` : '';
       add(previous ? 'interval_changed' : 'new_interval', `${change}${describe(interval, now)}`,
@@ -108,7 +125,25 @@ export function planNotifications(state, now, config) {
     if (!working.unknownSent[type]) add('unknown_type', `Невідомий тип відключення: «${info.reason.slice(0, 500)}». Потрібне уточнення правил; цей тип не враховано в розкладі.`, { unknown: [type] });
   }
   if (!notifications.length) decisions.push({ reason: intervals.length || quietIntervals.length || tomorrowIntervals.length ? 'no_new_or_due_notifications' : 'no_remaining_outages_today' });
-  return { notifications, decisions, intervals, quietIntervals };
+  // Combine simultaneous first announcements with the same description and date.
+  // Keep patches together so retries and successful delivery cover every interval.
+  const grouped = [];
+  for (const notification of notifications) {
+    const match = ['new_interval', 'upcoming_quiet_outage'].includes(notification.type)
+      && notification.text.match(/^([\s\S]*?: (?:завтра \(\d{2}\.\d{2}\) |\d{2}\.\d{2} )?)(з .*)$/);
+    const group = match && grouped.find(g => g.header === match[1] && g.type === notification.type
+      && g.text.length + match[2].length + 4 < 3500);
+    if (group) {
+      group.lines.push(match[2]);
+      group.text = group.header.trimEnd() + (group.header.trimEnd().endsWith(':') ? '' : ':')
+        + '\n' + group.lines.map(line => '- ' + line).join('\n');
+      group.patch.announced.push(...notification.patch.announced);
+      group.patch.sent = [...(group.patch.sent || []), ...(notification.patch.sent || [])];
+      group.id = createHash('sha256').update(JSON.stringify([group.type, group.patch, group.text])).digest('hex');
+    } else grouped.push({ ...notification, patch: structuredClone(notification.patch),
+      ...(match ? { header: match[1], lines: [match[2]] } : {}) });
+  }
+  return { notifications: grouped.map(({ header, lines, ...notification }) => notification), decisions, intervals, quietIntervals };
 }
 export function ingestParsed(state, parsed, log) {
   for (const item of parsed.unknown) state.unknown[normalize(item.reason)] = item;

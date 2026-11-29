@@ -10,7 +10,8 @@ export function classify(reason) {
   const text = normalize(reason);
   if (text.startsWith('виконання оперативних перемикань') ||
       text.startsWith('виконання ремонтних робіт на обладнанні підстанції')) return 'ignored';
-  if (text === 'заходи обмеження' || /^графік погодинних відключень(?:\s*\(гпв\))?$/.test(text)) return 'planned';
+  if (text === 'заходи обмеження' || text === 'пошкодження обладнання електричних мереж' ||
+      /^графік погодинних відключень(?:\s*\(гпв\))?$/.test(text)) return 'planned';
   if (/^графіки аварійних відключень(?:\s*\(гав\))?$/.test(text)) return 'emergency';
   return 'unknown';
 }
@@ -93,6 +94,7 @@ export function todayIntervals(state, now) {
   return mergeIntervals(effectiveEvents(state)).filter(i => i.end > now && i.start < endOfDay);
 }
 export function upcomingQuietWindow(now, config) {
+  if (config.quietStart == null || config.quietEnd == null) return null;
   let start = local(now).set({ hour: Math.floor(config.quietStart / 60), minute: config.quietStart % 60, second: 0, millisecond: 0 });
   if (start.toMillis() <= now) start = start.plus({ days: 1 });
   const endDay = config.quietStart > config.quietEnd ? start.plus({ days: 1 }) : start;
@@ -101,15 +103,22 @@ export function upcomingQuietWindow(now, config) {
 }
 export function upcomingQuietIntervals(state, now, config) {
   const window = upcomingQuietWindow(now, config);
+  if (!window) return [];
   return mergeIntervals(effectiveEvents(state)).filter(i => i.start < window.end && i.end > window.start);
 }
 export function quietTime(now, config) {
+  if (config.quietStart == null || config.quietEnd == null) return false;
   const date = local(now), minute = date.hour * 60 + date.minute;
   const start = config.quietStart, end = config.quietEnd;
   return start > end ? minute >= start || minute < end : minute >= start && minute < end;
 }
+export function silentTime(now, config) {
+  const date = local(now), minute = date.hour * 60 + date.minute;
+  const start = config.silentStart, end = config.silentEnd;
+  return start > end ? minute >= start || minute < end : minute >= start && minute < end;
+}
 export function describe(interval, now) {
-  const kind = interval.kinds.length === 2 ? 'Відключення електроенергії' : interval.kinds[0] === 'emergency' ? 'Аварійне відключення електроенергії' : 'Планове відключення електроенергії';
+  const kind = interval.kinds.length === 2 ? 'Відключення' : interval.kinds[0] === 'emergency' ? 'Аварійне відключення' : 'Планове відключення';
   const mixed = interval.kinds.length === 2 ? ' (планове та аварійне)' : '';
   const minutes = Math.ceil((interval.start - now) / MINUTE);
   const relative = minutes <= 0 ? ' триває' : minutes === 60 ? ' через 1 годину' : minutes < 60 ? ` через ${minutes} хв` : '';

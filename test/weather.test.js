@@ -22,11 +22,17 @@ test('weather retries after an hour, persists delivery and sends silently during
   const config = { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 };
   const args = { state, config, now: () => now, save: async () => {}, log: (event, data) => logs.push({ event, ...data }), send: async (...a) => sent.push(a), fetchWeather: async () => { attempts++; if (attempts === 1) throw new Error('offline'); return { ok: true, json: async () => forecast() }; } };
   await checkWeather(args); now += 3599000; await checkWeather(args); assert.equal(attempts, 1);
-  now += 1000; await checkWeather(args); assert.equal(attempts, 2); assert.equal(sent[0][2], false);
+  now += 1000; await checkWeather(args); assert.equal(attempts, 2); assert.equal(sent[0][2].silent, false);
   await checkWeather(args); assert.equal(sent.length, 1); assert(logs.some(x => x.operation === 'weather'));
 });
 test('weather delivery uses silent flag during quiet hours', async () => {
   const sent = [];
   await checkWeather({ state: {}, config: { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 }, now: () => at('2026-11-29T09:00'), save: async () => {}, log: () => {}, send: async (...a) => sent.push(a), fetchWeather: async () => ({ ok: true, json: async () => forecast() }) });
-  assert.equal(sent[0][2], true);
+  assert.equal(sent[0][2].silent, true);
+});
+
+test('weather respects silent hours outside quiet hours', async () => {
+  const sent = [];
+  await checkWeather({ state: {}, config: { weather: weatherConfig({}), quietStart: null, quietEnd: null, silentStart: 480, silentEnd: 660 }, now: () => at('2026-11-29T09:00'), save: async () => {}, log: () => {}, send: async (...a) => sent.push(a), fetchWeather: async () => ({ ok: true, json: async () => forecast() }) });
+  assert.equal(sent[0][2].silent, true);
 });
