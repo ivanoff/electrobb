@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DateTime } from 'luxon';
+import { weatherConfig, formatWeather, checkWeather } from '../src/weather.js';
+const at = s => DateTime.fromISO(s, { zone: 'Europe/Kyiv' }).toMillis();
+function forecast() {
+  const start = DateTime.fromISO('2026-11-29T00:00', { zone: 'Europe/Kyiv' });
+  const time = Array.from({ length: 72 }, (_, i) => start.plus({ hours: i }).toFormat("yyyy-MM-dd'T'HH:mm"));
+  const arr = n => time.map(() => n);
+  const hourly = { time, temperature_2m: arr(2), apparent_temperature: arr(-1), precipitation_probability: arr(10), rain: arr(0), showers: arr(0), snowfall: arr(0), wind_speed_10m: arr(10), wind_direction_10m: arr(90), wind_gusts_10m: arr(20), weather_code: arr(1) };
+  hourly.rain[11] = hourly.rain[12] = 1;
+  hourly.wind_speed_10m[15] = 25;
+  return { hourly, current: { pressure_msl: 1013, relative_humidity_2m: 70 }, daily: { time: ['2026-11-29','2026-11-30','2026-12-01'], temperature_2m_max: [4,5,6], temperature_2m_min: [-1,-2,-3], precipitation_probability_max: [20,30,40], sunrise: ['2026-11-29T07:30','2026-11-30T07:31','2026-12-01T07:32'], sunset: ['2026-11-29T16:00','2026-11-30T15:59','2026-12-01T15:58'] } };
+}
+test('weather reports preceding-hour rain, wind and pressure', () => {
+  const text = formatWeather(forecast(), at('2026-11-29T09:00'), false);
+  assert.match(text, /дощ 10:00–12:00/); assert.match(text, /25 км\/год о 15:00, напрямок Сх/);
+  assert.match(text, /760 мм рт\. ст\. \(нормальний\)/); assert.match(text, /ймовірність опадів 30%/);
+});
+test('weather retries after an hour, persists delivery and sends silently during quiet hours', async () => {
+  const state = {}, logs = [], sent = []; let now = at('2026-11-29T09:00'), attempts = 0;
+  const config = { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 };
+  const args = { state, config, now: () => now, save: async () => {}, log: (event, data) => logs.push({ event, ...data }), send: async (...a) => sent.push(a), fetchWeather: async () => { attempts++; if (attempts === 1) throw new Error('offline'); return { ok: true, json: async () => forecast() }; } };
+  await checkWeather(args); now += 3599000; await checkWeather(args); assert.equal(attempts, 1);
+  now += 1000; await checkWeather(args); assert.equal(attempts, 2); assert.equal(sent[0][2], false);
+  await checkWeather(args); assert.equal(sent.length, 1); assert(logs.some(x => x.operation === 'weather'));
+});
+test('weather delivery uses silent flag during quiet hours', async () => {
+  const sent = [];
+  await checkWeather({ state: {}, config: { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 }, now: () => at('2026-11-29T09:00'), save: async () => {}, log: () => {}, send: async (...a) => sent.push(a), fetchWeather: async () => ({ ok: true, json: async () => forecast() }) });
+  assert.equal(sent[0][2], true);
+});

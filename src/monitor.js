@@ -1,3 +1,4 @@
+import { checkWeather } from './weather.js';
 import { randomBytes, createHash } from 'node:crypto';
 import { parseOutages, eventKey, dayKey, local, quietTime, MINUTE } from './outages.js';
 import { newState, ingestParsed, queryDecision, planNotifications, applyDelivery, historyInterval } from './notifications.js';
@@ -59,6 +60,8 @@ export class Monitor {
     if ((this.state.blockedUntil || 0) > this.now()) {
       this.log('tick_skipped', { reason: 'telegram_flood_wait', until: this.state.blockedUntil }); return;
     }
+    if (this.config.weather) await checkWeather({ state: this.state, config: this.config, now: this.now, save: this.save, log: this.log, send: this.transport.send });
+    if ((this.state.blockedUntil || 0) > this.now()) return;
     if (!this.state.lastHistoryPoll || this.now() - this.state.lastHistoryPoll >= historyInterval) {
       this.state.lastHistoryPoll = this.now();
       await this.persist();

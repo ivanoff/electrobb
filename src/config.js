@@ -1,3 +1,5 @@
+import { weatherConfig } from './weather.js';
+
 export function configFromEnv(env = process.env) {
   const parse = (value, name) => {
     if (!/^\d{2}:\d{2}$/.test(value)) throw new Error(`${name}: expected HH:mm`);
@@ -10,5 +12,6 @@ export function configFromEnv(env = process.env) {
   if (config.quietStart === config.quietEnd) throw new Error('Quiet start and end must differ');
   if (env.TIMEZONE && env.TIMEZONE !== 'Europe/Kyiv') throw new Error('TIMEZONE must be Europe/Kyiv');
   if (!/^\d{9}$/.test(env.BOT_ACCOUNT || '')) throw new Error('BOT_ACCOUNT must contain 9 digits');
+  config.weather = weatherConfig(env);
   return config;
 }
