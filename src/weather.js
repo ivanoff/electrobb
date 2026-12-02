@@ -90,7 +90,7 @@ export async function checkWeather({ state, config, now, startedAt = 0, save, lo
   if (scheduled < startedAt && !pendingRetry) return;
   if (w.slot !== slot) Object.assign(w, { slot, retryAfter: 0, sent: false, pending: null });
   if (w.sent || w.retryAfter > now()) return;
-  w.retryAfter = now() + HOUR;
+  w.retryAfter = now() + 15 * 60000;
   await save(state);
   try {
     if (!w.pending) {

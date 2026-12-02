@@ -36,12 +36,12 @@ test('weather uses daytime and following night ranges for each forecast', () => 
   assert.match(evening, /вночі: -9\.\.\+2°C/);
   assert.doesNotMatch(evening, /\nЗавтра:/);
 });
-test('weather retries after an hour, persists delivery and sends silently during quiet hours', async () => {
+test('weather retries after 15 minutes, persists delivery and sends silently during quiet hours', async () => {
   const state = {}, logs = [], sent = []; let now = at('2026-11-29T09:00'), attempts = 0;
   const config = { weather: weatherConfig({}), quietStart: 0, quietEnd: 600 };
   const args = { state, config, now: () => now, save: async () => {}, log: (event, data) => logs.push({ event, ...data }), send: async (...a) => sent.push(a), fetchWeather: async () => { attempts++; if (attempts === 1) throw new Error('offline'); return { ok: true, json: async () => forecast() }; } };
-  await checkWeather(args); now += 3599000; await checkWeather(args); assert.equal(attempts, 1);
-  now += 1000; await checkWeather(args); assert.equal(attempts, 2); assert.equal(sent[0][2].silent, false);
+  await checkWeather(args); now += 899000; await checkWeather(args); assert.equal(attempts, 1);
+  now += 1000; await checkWeather(args); assert.equal(attempts, 2); assert.equal(sent[0][2].silent, true);
   await checkWeather(args); assert.equal(sent.length, 1); assert(logs.some(x => x.operation === 'weather'));
 });
 test('weather delivery uses silent flag during quiet hours', async () => {
@@ -90,13 +90,13 @@ test('restart skips missed weather slots and waits for the next scheduled time',
   assert.equal(count, 1);
 });
 
-test('restart preserves a future hourly retry but skips an overdue retry', async () => {
+test('restart preserves a future 15-minute retry but skips an overdue retry', async () => {
   const scheduled = at('2026-11-29T09:00');
-  for (const [startedAt, expected] of [[scheduled + 30 * 60000, 1], [scheduled + 61 * 60000, 0]]) {
+  for (const [startedAt, expected] of [[scheduled + 5 * 60000, 1], [scheduled + 16 * 60000, 0]]) {
     let now = startedAt, count = 0;
-    const state = { weather: { slot: '2026-11-29 09:00', sent: false, retryAfter: scheduled + 3600000 } };
+    const state = { weather: { slot: '2026-11-29 09:00', sent: false, retryAfter: scheduled + 15 * 60000 } };
     const args = { state, config: { weather: weatherConfig({}) }, now: () => now, startedAt, save: async () => {}, log: () => {}, send: async () => { count++; }, fetchWeather: async () => ({ ok: true, json: async () => forecast() }) };
     await checkWeather(args); assert.equal(count, 0);
-    now = Math.max(now, scheduled + 3600000); await checkWeather(args); assert.equal(count, expected);
+    now = Math.max(now, scheduled + 15 * 60000); await checkWeather(args); assert.equal(count, expected);
   }
 });
