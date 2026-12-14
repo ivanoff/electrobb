@@ -22,9 +22,16 @@ test('user example ignores switching and repairs, keeps only emergency and limit
 });
 const push = reason => `АТ "ЧЕРНІГІВОБЛЕНЕРГО" повідомляє про планову перерву в електропостачанні за адресою: адреса\nособовий рахунок – 123456789.\nДата/час перерви:\nз 23-10-2026 18:30\nпо 23-10-2026 22:00 орієнтовно.\n\nПричина: ${reason}.\n\nСтатус: РОБОТИ ЗАПЛАНОВАНО\nПриносимо вибачення`;
 test('planned push excludes forbidden causes and checks account', () => {
-  for (const reason of ['Виконання оперативних перемикань','Виконання ремонтних робіт на обладнанні підстанції (ПС, РП, ТП, КТП)']) {
+  for (const reason of ['Виконання оперативних перемикань','Виконання ремонтних робіт на обладнанні підстанції (ПС, РП, ТП, КТП)',
+    'Виконання ремонтних робіт на повітряній лінії електропередачі']) {
+    assert.equal(classify(reason), 'ignored');
+    const schedule = parseOutages(block(reason, '10:00', '12:00'));
+    assert.equal(schedule.events.length, 0);
+    assert.equal(schedule.unknown.length, 0);
+    assert.equal(schedule.ignored.length, 1);
     const parsed = parseOutages(push(reason), { account: '123456789', source: 'push' });
     assert.equal(parsed.events.length, 0); assert.equal(parsed.ignored.length, 1);
+    assert.equal(parsed.unknown.length, 0);
   }
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '123456789', source: 'push' }).events[0].kind, 'planned');
   assert.equal(parseOutages(push('Заходи обмеження'), { account: '987654321', source: 'push' }).events.length, 0);

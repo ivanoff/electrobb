@@ -9,6 +9,7 @@ export const normalize = text => text.replace(/\s+/g, ' ').trim().replace(/[.!]+
 export function classify(reason) {
   const text = normalize(reason);
   if (text.startsWith('виконання оперативних перемикань') ||
+      text.startsWith('виконання ремонтних робіт на повітряній лінії електропередачі') ||
       text.startsWith('виконання ремонтних робіт на обладнанні підстанції')) return 'ignored';
   if (text === 'заходи обмеження' || text === 'пошкодження обладнання електричних мереж' ||
       /^графік погодинних відключень(?:\s*\(гпв\))?$/.test(text)) return 'planned';
