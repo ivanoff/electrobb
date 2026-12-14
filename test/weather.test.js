@@ -10,12 +10,44 @@ function forecast() {
   const hourly = { time, temperature_2m: arr(2), apparent_temperature: arr(-1), precipitation_probability: arr(10), rain: arr(0), showers: arr(0), snowfall: arr(0), wind_speed_10m: arr(10), wind_direction_10m: arr(90), wind_gusts_10m: arr(20), weather_code: arr(1) };
   hourly.rain[11] = hourly.rain[12] = 1;
   hourly.wind_speed_10m[15] = 25;
-  return { hourly, current: { pressure_msl: 1013, relative_humidity_2m: 70 }, daily: { time: ['2026-11-29','2026-11-30','2026-12-01'], temperature_2m_max: [4,5,6], temperature_2m_min: [-1,-2,-3], precipitation_probability_max: [20,30,40], sunrise: ['2026-11-29T07:30','2026-11-30T07:31','2026-12-01T07:32'], sunset: ['2026-11-29T16:00','2026-11-30T15:59','2026-12-01T15:58'] } };
+  return { hourly, current: { temperature_2m: -3, pressure_msl: 1013, relative_humidity_2m: 70 }, daily: { time: ['2026-11-29','2026-11-30','2026-12-01'], temperature_2m_max: [4,5,6], temperature_2m_min: [-1,-2,-3], precipitation_probability_max: [20,30,40], sunrise: ['2026-11-29T07:30','2026-11-30T07:31','2026-12-01T07:32'], sunset: ['2026-11-29T16:00','2026-11-30T15:59','2026-12-01T15:58'] } };
 }
 test('weather reports preceding-hour rain, wind and pressure', () => {
   const text = formatWeather(forecast(), at('2026-11-29T09:00'), false);
   assert.match(text, /дощ 10:00–12:00/); assert.match(text, /25 км\/год о 15:00, напрямок Сх/);
-  assert.match(text, /760 мм рт\. ст\. \(нормальний\)/); assert.match(text, /ймовірність опадів 30%/);
+  assert.match(text, /Тиск: 760 мм\. Вологість: 70%\./); assert.match(text, /ймовірність опадів 30%/);
+});
+test('morning and evening messages follow the compact weather format', () => {
+  const data = forecast();
+  data.hourly.apparent_temperature[0] = -10;
+  data.hourly.apparent_temperature[24] = -8;
+  assert.equal(formatWeather(data, at('2026-11-29T09:00'), false), [
+    '🌤 Погода на сьогодні (29.11)',
+    'Хмарно з проясненнями. Опади: дощ 10:00–12:00.', '',
+    '🌡 Температура:',
+    'вдень: +2..+2°C, відчувається: -1..-1°C;',
+    'вночі: +2..+2°C.', '',
+    'Відчувається протягом дня: -10..-1°C.',
+    'Вітер: до 25 км/год о 15:00, напрямок Сх.',
+    'Тиск: 760 мм. Вологість: 70%.',
+    '07:30 > ☀️ > 16:00', '',
+    'Завтра: +2..+2°C, ймовірність опадів 30%.'
+  ].join('\n'));
+  assert.equal(formatWeather(data, at('2026-11-29T18:00'), true), [
+    '🌤 Погода на завтра (30.11)', '',
+    'Хмарно з проясненнями. Без опадів.', '',
+    '🌡 Температура зараз: -3°C;',
+    'вдень: +2..+2°C, відчувається: -1..-1°C;',
+    'наступна ніч: +2..+2°C.', '',
+    'Вітер: до 10 км/год о 00:00, напрямок Сх.',
+    'Тиск: 760 мм. Вологість: 70%.',
+    '07:31 > ☀️ > 15:59'
+  ].join('\n'));
+});
+test('evening messages require a current temperature', () => {
+  const data = forecast();
+  delete data.current.temperature_2m;
+  assert.throws(() => formatWeather(data, at('2026-11-29T18:00'), true), /Missing current temperature/);
 });
 test('weather uses daytime and following night ranges for each forecast', () => {
   const data = forecast();
@@ -28,12 +60,12 @@ test('weather uses daytime and following night ranges for each forecast', () => 
   const morning = formatWeather(data, at('2026-11-29T09:00'), false);
   assert.match(morning, /^☁️ Погода/);
   assert.match(morning, /Ясно, хмарно з проясненнями\. Опади/);
-  assert.match(morning, /🌡 Температура вдень: -6\.\.\+2°C; вночі: -7\.\.\+2°C\.\n\nВідчувається/);
+  assert.match(morning, /🌡 Температура:\nвдень: -6\.\.\+2°C, відчувається: -1\.\.-1°C;\nвночі: -7\.\.\+2°C\.\n\nВідчувається/);
   assert.match(morning, /\n\nЗавтра: -4\.\.\+2°C/);
   assert.doesNotMatch(morning, /пориви|Погода: /);
   const evening = formatWeather(data, at('2026-11-29T18:00'), true);
   assert.match(evening, /^☀️ Погода на завтра/);
-  assert.match(evening, /вночі: -9\.\.\+2°C/);
+  assert.match(evening, /наступна ніч: -9\.\.\+2°C/);
   assert.doesNotMatch(evening, /\nЗавтра:/);
 });
 test('weather retries after 15 minutes, persists delivery and sends silently during quiet hours', async () => {
