@@ -35,7 +35,6 @@ export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
   if (!h || !d || !c || !Array.isArray(h.time) || !Array.isArray(d.time)) throw new Error('Invalid weather response');
   const fields = ['temperature_2m','apparent_temperature','precipitation_probability','rain','showers','snowfall','wind_speed_10m','wind_direction_10m','wind_gusts_10m','weather_code'];
   if (fields.some(k => !Array.isArray(h[k]) || h[k].length !== h.time.length || h[k].some(v => !Number.isFinite(v))) || ['temperature_2m_max','temperature_2m_min','precipitation_probability_max','sunrise','sunset'].some(k => !Array.isArray(d[k]) || d[k].length !== d.time.length) || !Number.isFinite(c.pressure_msl) || !Number.isFinite(c.relative_humidity_2m)) throw new Error('Incomplete weather response');
-  if (evening && !Number.isFinite(c.temperature_2m)) throw new Error('Missing current temperature');
   const idx = date => d.time.indexOf(date.toISODate());
   const di = idx(day), ti = idx(tomorrow);
   if (di < 0 || ti < 0 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.sunrise[di]) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.sunset[di])) throw new Error('Missing forecast day');
@@ -43,7 +42,8 @@ export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
   const daytime = date => h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, date.toISODate() + 'T09:00', date.toISODate() + 'T20:00'));
   const dayHours = daytime(day), tomorrowHours = daytime(tomorrow);
   const night = h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, day.toISODate() + 'T21:00', day.plus({ days: 1 }).toISODate() + 'T08:00'));
-  if (!hours.length || !dayHours.length || !night.length || (!evening && !tomorrowHours.length) || !Number.isFinite(d.precipitation_probability_max[ti])) throw new Error('Missing forecast hours');
+  const tonight = h.time.map((t,i) => ({ t, i })).filter(x => tBetween(x.t, today.toISODate() + 'T21:00', tomorrow.toISODate() + 'T08:00'));
+  if ((evening && !tonight.length) || !hours.length || !dayHours.length || !night.length || (!evening && !tomorrowHours.length) || !Number.isFinite(d.precipitation_probability_max[ti])) throw new Error('Missing forecast hours');
   const temperatures = entries => entries.map(x => h.temperature_2m[x.i]);
   const feel = hours.map(x => h.apparent_temperature[x.i]);
   const weatherCodes = hours.map(x => h.weather_code[x.i]);
@@ -64,15 +64,19 @@ export function formatWeather(data, now, evening, timezone = 'Europe/Kyiv') {
     else periods.push({ begin, end: finish, types });
   }
   const wall = n => new Date(n).toISOString().slice(11,16);
-  const precipitation = periods.length ? `Опади: ${periods.map(p => `${p.types} ${wall(p.begin)}–${wall(p.end)}`).join('; ')}.` : 'Без опадів.';
+  const groupedPeriods = new Map();
+  for (const p of periods) {
+    if (!groupedPeriods.has(p.types)) groupedPeriods.set(p.types, []);
+    groupedPeriods.get(p.types).push(`${wall(p.begin)}–${wall(p.end)}`);
+  }
+  const precipitation = periods.length ? `Опади: ${[...groupedPeriods].map(([types, intervals]) => `${types} ${intervals.join(', ')}`).join('; ')}.` : 'Без опадів.';
   const description = codes.length ? codes.join(', ') : 'немає даних';
   const lines = [`${icon(weatherCodes)} Погода ${evening ? 'на завтра' : 'на сьогодні'} (${day.toFormat('dd.MM')})`];
   if (evening) lines.push('');
   lines.push(`${description[0].toUpperCase()}${description.slice(1)}. ${precipitation}`, '',
-    evening ? `🌡 Температура зараз: ${signed(c.temperature_2m)}°C;` : '🌡 Температура:',
-    `вдень: ${range(temperatures(dayHours))}, відчувається: ${range(dayHours.map(x => h.apparent_temperature[x.i]))};`,
+    evening ? `🌡 Температура зараз: ${range(temperatures(tonight))};` : '🌡 Температура:',
+    `вдень: ${range(temperatures(dayHours))}, відчувається: ${range(feel)};`,
     `${evening ? 'наступна ніч' : 'вночі'}: ${range(temperatures(night))}.`, '');
-  if (!evening) lines.push(`Відчувається протягом дня: ${range(feel)}.`);
   lines.push(`Вітер: до ${Math.round(h.wind_speed_10m[max.i])} км/год о ${max.t.slice(11,16)}, напрямок ${direction(h.wind_direction_10m[max.i])}.`,
     `Тиск: ${pressure} мм. Вологість: ${Math.round(c.relative_humidity_2m)}%.`,
     `${String(d.sunrise[di]).slice(11,16)} > ☀️ > ${String(d.sunset[di]).slice(11,16)}`);

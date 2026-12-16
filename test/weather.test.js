@@ -25,9 +25,8 @@ test('morning and evening messages follow the compact weather format', () => {
     '🌤 Погода на сьогодні (29.11)',
     'Хмарно з проясненнями. Опади: дощ 10:00–12:00.', '',
     '🌡 Температура:',
-    'вдень: +2..+2°C, відчувається: -1..-1°C;',
+    'вдень: +2..+2°C, відчувається: -10..-1°C;',
     'вночі: +2..+2°C.', '',
-    'Відчувається протягом дня: -10..-1°C.',
     'Вітер: до 25 км/год о 15:00, напрямок Сх.',
     'Тиск: 760 мм. Вологість: 70%.',
     '07:30 > ☀️ > 16:00', '',
@@ -36,18 +35,29 @@ test('morning and evening messages follow the compact weather format', () => {
   assert.equal(formatWeather(data, at('2026-11-29T18:00'), true), [
     '🌤 Погода на завтра (30.11)', '',
     'Хмарно з проясненнями. Без опадів.', '',
-    '🌡 Температура зараз: -3°C;',
-    'вдень: +2..+2°C, відчувається: -1..-1°C;',
+    '🌡 Температура зараз: +2..+2°C;',
+    'вдень: +2..+2°C, відчувається: -8..-1°C;',
     'наступна ніч: +2..+2°C.', '',
     'Вітер: до 10 км/год о 00:00, напрямок Сх.',
     'Тиск: 760 мм. Вологість: 70%.',
     '07:31 > ☀️ > 15:59'
   ].join('\n'));
 });
-test('evening messages require a current temperature', () => {
+test('evening temperature covers the whole upcoming night from 21:00 through 07:00', () => {
   const data = forecast();
   delete data.current.temperature_2m;
-  assert.throws(() => formatWeather(data, at('2026-11-29T18:00'), true), /Missing current temperature/);
+  const set = (time, value) => { data.hourly.temperature_2m[data.hourly.time.indexOf(time)] = value; };
+  set('2026-11-29T20:00', -20);
+  for (let hour = 21; hour < 32; hour++) data.hourly.temperature_2m[hour] = -2;
+  set('2026-11-29T21:00', -3);
+  set('2026-11-30T08:00', 20);
+  assert.match(formatWeather(data, at('2026-11-29T18:00'), true), /🌡 Температура зараз: -3\.\.-2°C;/);
+  set('2026-11-29T21:00', -2);
+  set('2026-11-30T07:00', -4);
+  assert.match(formatWeather(data, at('2026-11-29T18:00'), true), /🌡 Температура зараз: -4\.\.-2°C;/);
+  const incomplete = forecast();
+  incomplete.hourly.time = incomplete.hourly.time.map(t => t >= '2026-11-29T21:00' && t < '2026-11-30T08:00' ? t.replace('2026-11', '2026-10') : t);
+  assert.throws(() => formatWeather(incomplete, at('2026-11-29T18:00'), true), /Missing forecast hours/);
 });
 test('weather uses daytime and following night ranges for each forecast', () => {
   const data = forecast();
@@ -60,7 +70,7 @@ test('weather uses daytime and following night ranges for each forecast', () => 
   const morning = formatWeather(data, at('2026-11-29T09:00'), false);
   assert.match(morning, /^☁️ Погода/);
   assert.match(morning, /Ясно, хмарно з проясненнями\. Опади/);
-  assert.match(morning, /🌡 Температура:\nвдень: -6\.\.\+2°C, відчувається: -1\.\.-1°C;\nвночі: -7\.\.\+2°C\.\n\nВідчувається/);
+  assert.match(morning, /🌡 Температура:\nвдень: -6\.\.\+2°C, відчувається: -1\.\.-1°C;\nвночі: -7\.\.\+2°C\.\n\nВітер/);
   assert.match(morning, /\n\nЗавтра: -4\.\.\+2°C/);
   assert.doesNotMatch(morning, /пориви|Погода: /);
   const evening = formatWeather(data, at('2026-11-29T18:00'), true);
@@ -131,4 +141,17 @@ test('restart preserves a future 15-minute retry but skips an overdue retry', as
     await checkWeather(args); assert.equal(count, 0);
     now = Math.max(now, scheduled + 15 * 60000); await checkWeather(args); assert.equal(count, expected);
   }
+});
+
+test('weather groups separate snow intervals and retains other precipitation types', () => {
+  const data = forecast();
+  for (const hour of [8, 9, 10, 11, 18, 19]) data.hourly.snowfall[hour] = 1;
+  data.hourly.rain.fill(0);
+  const morning = formatWeather(data, at('2026-11-29T06:00'), false);
+  assert.match(morning, /Опади: сніг 07:00–11:00, 17:00–19:00\./);
+  assert.doesNotMatch(morning, /Відчувається протягом дня/);
+  data.hourly.rain[14] = 1;
+  assert.match(formatWeather(data, at('2026-11-29T06:00'), false), /Опади: сніг 07:00–11:00, 17:00–19:00; дощ 13:00–14:00\./);
+  for (const hour of [8, 9, 10, 11, 18, 19]) data.hourly.snowfall[24 + hour] = 1;
+  assert.match(formatWeather(data, at('2026-11-29T18:00'), true), /Опади: сніг 07:00–11:00, 17:00–19:00\./);
 });
