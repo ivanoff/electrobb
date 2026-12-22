@@ -65,8 +65,22 @@ test('only union start is announced and reminded, never inner start', () => {
   const state = snapshot([event('12:00','14:00'),event('11:00','16:00','emergency')]);
   const first = plan(state, '09:00'); assert.equal(first.notifications.length,1);
   assert.match(first.notifications[0].text,/11:00 до 16:00/); delivered(state,first,'09:00');
-  const hour = plan(state,'10:00'); assert.equal(hour.notifications.length,1); assert.match(hour.notifications[0].text,/через 1 годину/);
-  delivered(state,hour,'10:00'); assert.equal(plan(state,'11:00').notifications.length,0);
+  assert.equal(plan(state,'10:00').notifications.length,0);
+  assert.equal(plan(state,'10:29').notifications.length,0);
+  const reminder = plan(state,'10:30'); assert.equal(reminder.notifications.length,1); assert.match(reminder.notifications[0].text,/через 30 хв/);
+  delivered(state,reminder,'10:30'); assert.equal(plan(state,'10:31').notifications.length,0); assert.equal(plan(state,'11:00').notifications.length,0);
+});
+test('first announcement only covers the reminder within 30 minutes of start', () => {
+  for (const [firstTime, expectedReminders] of [['10:00', 1], ['10:30', 0]]) {
+    const state = snapshot([event('11:00', '14:00')]);
+    delete state.morningDay;
+    const first = plan(state, firstTime);
+    assert.equal(first.notifications.length, 1);
+    delivered(state, first, firstTime);
+    const reminders = plan(state, '10:30').notifications;
+    assert.equal(reminders.length, expectedReminders);
+    if (expectedReminders) assert.equal(reminders[0].text, 'Планове відключення через 30 хв: з 11:00 до 14:00.');
+  }
 });
 test('end shift gets one notification even on repeated snapshots', () => {
   const state = snapshot([event('10:00','14:00')]); delivered(state,plan(state,'10:00'),'10:00');

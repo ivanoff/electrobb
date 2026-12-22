@@ -3,6 +3,7 @@ import { MINUTE, local, dayKey, quietTime, todayIntervals, describe, timeLabel, 
 export const regularInterval = 60 * MINUTE;
 export const minQueryInterval = 15 * MINUTE;
 export const historyInterval = 10 * MINUTE;
+const startReminderLead = 30 * MINUTE;
 export const startKey = (day, i) => `${day}:start:${i.start}`;
 export const endKey = (day, i) => `${day}:end:${i.end}`;
 const intervalKey = (day, i) => `${day}:${i.start}`;
@@ -51,7 +52,7 @@ export function planNotifications(state, now, config) {
     applyDelivery(working, patch, now);
   }
   const record = i => ({ key: intervalKey(day, i), interval: { ...i, day } });
-  const startKeys = i => i.start > now && i.start - now <= 60 * MINUTE ? [startKey(day, i)] : [];
+  const startKeys = i => i.start > now && i.start - now <= startReminderLead ? [startKey(day, i)] : [];
   if (working.morningDay !== day && intervals.length) {
     // Chunk at interval boundaries so even a long schedule stays below Telegram's limit.
     for (let pos = 0; pos < intervals.length; pos += 10) {
@@ -74,7 +75,7 @@ export function planNotifications(state, now, config) {
       add(previous ? 'interval_changed' : 'new_interval', text, { announced: [record(interval)], sent: startKeys(interval) });
     }
     const reminder = startKey(day, interval);
-    if (interval.start > now && interval.start - now <= 60 * MINUTE && !working.sent[reminder]) {
+    if (interval.start > now && interval.start - now <= startReminderLead && !working.sent[reminder]) {
       add('before_start', describe(interval, now), { sent: [reminder] });
     }
     const endReminder = endKey(day, interval);
