@@ -1,6 +1,6 @@
 import { checkWeather } from './weather.js';
 import { randomBytes, createHash } from 'node:crypto';
-import { parseOutages, eventKey, dayKey, local, quietTime, silentTime, MINUTE } from './outages.js';
+import { parseOutages, eventKey, local, quietTime, silentTime, MINUTE } from './outages.js';
 import { newState, ingestParsed, queryDecision, planNotifications, applyDelivery, historyInterval, regularInterval } from './notifications.js';
 
 export class Monitor {
@@ -140,7 +140,7 @@ export class Monitor {
       if (!valid.has(id)) { delete this.state.outbox[id]; this.log('outbox_dropped', { id, reason: 'no_longer_current_or_quiet_hours' }); }
     }
     if (quietTime(now, this.config)) return;
-    if (this.state.morningDay !== dayKey(now) && !plan.intervals.length) this.state.morningDay = dayKey(now);
+    applyDelivery(this.state, plan.silentPatch, now);
     // Re-evaluate before every send: quiet hours may begin while the network is slow.
     for (const initial of plan.notifications) {
       if (quietTime(this.now(), this.config)) { this.log('send_suppressed', { reason: 'quiet_hours_started' }); break; }

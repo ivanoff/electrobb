@@ -44,13 +44,13 @@ test('overlapping tomorrow intervals and pushes produce one mixed warning',()=>{
   assert.match(result.notifications[0].text,/05:00 до 08:00/);
   assert.match(result.notifications[0].text,/планове та аварійне/);
 });
-test('morning skips completed night outage but summarizes ongoing one',()=>{
+test('morning skips completed and ongoing night outages',()=>{
   const state=stateWith([interval('06:00','08:00'),interval('08:30','10:00')]);
   for(const n of plan(state).notifications)applyDelivery(state,n.patch,at('20:00'));
   assert.equal(plan(state,'08:59','24').notifications.length,0);
-  const morning=plan(state,'09:00','24');assert.equal(morning.notifications.length,1);
-  assert.match(morning.notifications[0].text,/триває: з 08:30 до 10:00/);
-  assert.doesNotMatch(morning.notifications[0].text,/06:00/);
+  const morning=plan(state,'09:00','24');assert.equal(morning.notifications.length,0);
+  applyDelivery(state,morning.silentPatch,at('09:00','24'));
+  assert.equal(plan(state,'09:01','24').notifications.length,0);
 });
 test('quiet window uses configured minutes and Kyiv DST calendar day',()=>{
   const window=upcomingQuietWindow(at('20:00','24'),config);

@@ -24,6 +24,7 @@ export function newState() {
 }
 export function applyDelivery(state, patch, now) {
   for (const key of patch.sent || []) state.sent[key] = now;
+  for (const key of patch.replaced || []) delete state.announced[key];
   for (const item of patch.announced || []) state.announced[item.key] = item.interval;
   for (const type of patch.unknown || []) state.unknownSent[type] = now;
   if (patch.morningDay) state.morningDay = patch.morningDay;
@@ -53,10 +54,13 @@ export function planNotifications(state, now, config) {
   }
   const record = i => ({ key: intervalKey(day, i), interval: { ...i, day } });
   const startKeys = i => i.start > now && i.start - now <= startReminderLead ? [startKey(day, i)] : [];
-  if (working.morningDay !== day && intervals.length) {
+  const silentPatch = { announced: [], replaced: [] };
+  const morning = working.morningDay !== day;
+  const upcoming = intervals.filter(i => i.start > now);
+  if (morning && upcoming.length) {
     // Chunk at interval boundaries so even a long schedule stays below Telegram's limit.
-    for (let pos = 0; pos < intervals.length; pos += 10) {
-      const batch = intervals.slice(pos, pos + 10);
+    for (let pos = 0; pos < upcoming.length; pos += 10) {
+      const batch = upcoming.slice(pos, pos + 10);
       const changes = batch.flatMap(i => {
         const previous = working.announced[intervalKey(day, i)];
         return previous && previous.end !== i.end ? [`Час завершення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(i.end, now)}.`] : [];
@@ -68,11 +72,24 @@ export function planNotifications(state, now, config) {
     }
   }
   for (const interval of intervals) {
-    const key = intervalKey(day, interval), previous = working.announced[key];
-    if (!previous || previous.end !== interval.end) {
+    const key = intervalKey(day, interval);
+    const ongoing = interval.start <= now;
+    // The provider may move the start of an ongoing outage forward on every query.
+    const overlapping = ongoing ? Object.entries(working.announced).filter(([, i]) =>
+      i.start <= now && i.end > now) : [];
+    const previous = overlapping.at(-1)?.[1] || working.announced[key];
+    const replaced = overlapping.map(([oldKey]) => oldKey).filter(oldKey => oldKey !== key);
+    const patch = { announced: [record(interval)], sent: startKeys(interval), ...(replaced.length ? { replaced } : {}) };
+    if (ongoing && ((morning && !previous) || previous?.end === interval.end)) {
+      if (!working.announced[key] || replaced.length) {
+        silentPatch.announced.push(...patch.announced);
+        silentPatch.replaced.push(...replaced);
+        applyDelivery(working, patch, now);
+      }
+    } else if (!previous || previous.end !== interval.end) {
       let text = describe(interval, now);
       if (previous && previous.end !== interval.end) text = `Час завершення відключення змінено: ${timeLabel(previous.end, now)} → ${timeLabel(interval.end, now)}.\n${text}`;
-      add(previous ? 'interval_changed' : 'new_interval', text, { announced: [record(interval)], sent: startKeys(interval) });
+      add(previous ? 'interval_changed' : 'new_interval', text, patch);
     }
     const reminder = startKey(day, interval);
     if (interval.start > now && interval.start - now <= startReminderLead && !working.sent[reminder]) {
@@ -88,6 +105,7 @@ export function planNotifications(state, now, config) {
       } else decisions.push({ reason: 'end_reminder_waits_for_fresh_query', interval });
     }
   }
+  if (morning && !upcoming.length) silentPatch.morningDay = day;
   // Today's intervals have already been announced above. Extend only early warnings,
   // not regular timers or the daily summary, into the upcoming quiet window.
   const todayStarts = new Set(intervals.map(i => i.start));
@@ -144,7 +162,7 @@ export function planNotifications(state, now, config) {
     } else grouped.push({ ...notification, patch: structuredClone(notification.patch),
       ...(match ? { header: match[1], lines: [match[2]] } : {}) });
   }
-  return { notifications: grouped.map(({ header, lines, ...notification }) => notification), decisions, intervals, quietIntervals };
+  return { notifications: grouped.map(({ header, lines, ...notification }) => notification), decisions, intervals, quietIntervals, silentPatch };
 }
 export function ingestParsed(state, parsed, log) {
   for (const item of parsed.unknown) state.unknown[normalize(item.reason)] = item;

@@ -7,7 +7,10 @@ const at = t => parseDate(`23-10-2026 ${t}`);
 const event = (start, end, kind = 'planned') => ({ start: at(start), end: at(end), kind, observedAt: at('09:00') });
 const snapshot = events => ({ ...newState(), snapshot: { events, at: at('09:00') }, morningDay: '2026-10-23' });
 const plan = (state, t) => planNotifications(state, at(t), config);
-function delivered(state, result, time) { for (const n of result.notifications) applyDelivery(state, n.patch, at(time)); }
+function delivered(state, result, time) {
+  if (result.silentPatch) applyDelivery(state, result.silentPatch, at(time));
+  for (const n of result.notifications) applyDelivery(state, n.patch, at(time));
+}
 const block = (reason, start, end, date = '23-10-2026') => `${reason}\nПочаток: ${date} ${start}\nЗакінчення: ${date} ${end}`;
 
 test('user example ignores switching and repairs, keeps only emergency and limitations', () => {
@@ -102,11 +105,11 @@ test('moved endpoint defers old restoration reminder', () => {
   state.snapshot.events[0].end=at('16:00'); state.lastQuerySuccess=at('13:45');
   const result=plan(state,'13:45'); assert.equal(result.notifications.length,1); assert.equal(result.notifications[0].type,'interval_changed');
 });
-test('quiet hours hold unknown warnings and morning catches up upcoming + ongoing', () => {
+test('quiet hours hold unknown warnings and morning summarizes upcoming outages', () => {
   const state = snapshot([event('09:30','11:00'),event('08:00','09:10')]); delete state.morningDay;
   state.unknown.test={reason:'Новий тип'};
   assert.equal(plan(state,'08:59').notifications.length,0);
-  const result=plan(state,'09:00'); assert.match(result.notifications[0].text,/через 30 хв/); assert.match(result.notifications[0].text,/триває/);
+  const result=plan(state,'09:00'); assert.match(result.notifications[0].text,/через 30 хв/); assert.doesNotMatch(result.notifications[0].text,/триває/);
   assert(result.notifications.some(n=>n.type==='unknown_type')); delivered(state,result,'09:00');
   assert.equal(plan(state,'09:01').notifications.length,0);
   assert.equal(plan(state,'22:00').notifications.length,0);

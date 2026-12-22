@@ -23,9 +23,39 @@ test('single snapshot satisfies multiple timers, no bot requests from local time
   h.setTime('11:00');await h.monitor.tick();assert.equal(h.queries.length,2);
   assert(h.saves.some(s=>s.lastQueryAttempt===at('10:00')&&!s.lastQuerySuccess));
 });
+test('hourly shifts of an ongoing start are silent until the restoration time changes', async()=>{
+  let start = '17:00', end = '20:00';
+  const h = harness('17:05', { query: async()=>({replies:[message(1,start,end)],observed:[]}) });
+  h.state.morningDay = '2026-10-23';
+  await h.monitor.tick();
+  assert.equal(h.sent.length,1);
+  start = '18:00'; h.setTime('18:05'); await h.monitor.tick();
+  start = '19:00'; h.setTime('19:05'); await h.monitor.tick();
+  assert.equal(h.sent.length,1);
+  h.monitor.state = JSON.parse(JSON.stringify(h.monitor.state));
+  end = '21:00'; start = '19:15'; h.setTime('19:20');
+  await h.monitor.refreshForHeartbeat(); await h.monitor.tick();
+  assert.equal(h.sent.length,2);
+  assert.match(h.sent[1].text,/20:00 → 21:00/);
+  h.setTime('19:21'); await h.monitor.tick();
+  assert.equal(h.sent.length,2);
+});
+test('morning silently records ongoing outage and reports later restoration changes', async()=>{
+  let start = '08:00', end = '12:00';
+  const h = harness('09:00', { query: async()=>({replies:[message(1,start,end)],observed:[]}) });
+  await h.monitor.tick();
+  assert.equal(h.sent.length,0);
+  assert.equal(h.state.morningDay,'2026-10-23');
+  h.monitor.state = JSON.parse(JSON.stringify(h.monitor.state));
+  start = '10:00'; h.setTime('10:05'); await h.monitor.tick();
+  assert.equal(h.sent.length,0);
+  start = '11:00'; end = '14:00'; h.setTime('11:05'); await h.monitor.tick();
+  assert.equal(h.sent.length,1);
+  assert.match(h.sent[0].text,/12:00 → 14:00/);
+});
 test('delivery is silent only in the two-hour windows around quiet hours', async()=>{
   for (const [time, silent] of [['09:00',true],['10:59',true],['11:00',false],['19:59',false],['20:00',true],['21:59',true]]) {
-    const h=harness(time,{query:async()=>({replies:[message(1,'21:00','23:00')],observed:[]})});
+    const h=harness(time,{query:async()=>({replies:[message(1,'22:00','23:00')],observed:[]})});
     await h.monitor.tick();
     assert(h.sent.length>0,time);
     assert(h.sent.every(m=>m.silent===silent),time);
@@ -67,7 +97,7 @@ test('failed channel delivery retains random ID for retry', async()=>{
 });
 test('quiet time blocks previously pending sends and morning rebuilds current messages', async()=>{
   let fail=true; const sent=[];
-  const h=harness('21:59',{query:async()=>({replies:[message(1,'21:00','23:00')],observed:[]}),send:async text=>{if(fail)throw new Error('network');sent.push(text);}});
+  const h=harness('21:59',{query:async()=>({replies:[message(1,'22:00','23:00')],observed:[]}),send:async text=>{if(fail)throw new Error('network');sent.push(text);}});
   await h.monitor.tick();fail=false;
   h.setTime('22:00');await h.monitor.tick();assert.equal(sent.length,0);assert.equal(Object.keys(h.state.outbox).length,0);
 });
